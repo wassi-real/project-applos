@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PROJECT: APPLOS // DOOMSDAY ENGINE</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;800&family=Nosifer&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #050505;
+            --text: #a8a8a8;
+            --red: #bd0000;
+            --dim: #333;
+            --highlight: #e0e0e0;
+        }
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'JetBrains Mono', monospace;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            overflow-y: scroll;
+        }
+        #game-container {
+            width: 100%;
+            max-width: 900px;
+            display: grid;
+            grid-template-columns: 3fr 1fr;
+            gap: 20px;
+        }
+        h1 {
+            font-family: 'Nosifer', cursive;
+            color: var(--red);
+            font-size: 3rem;
+            margin: 0;
+            text-shadow: 0 0 10px var(--red);
+            grid-column: 1 / -1;
+            text-align: center;
+            border-bottom: 2px solid var(--dim);
+            padding-bottom: 20px;
+            margin-bottom: 20px;
+        }
+        #story-panel {
+            background: #0a0a0a;
+            border: 1px solid var(--dim);
+            padding: 30px;
+            min-height: 600px;
+            white-space: pre-wrap;
+            line-height: 1.6;
+            font-size: 1.1rem;
+        }
+        #stats-panel {
+            background: #0a0a0a;
+            border: 1px solid var(--dim);
+            padding: 20px;
+            height: fit-content;
+            position: sticky;
+            top: 20px;
+        }
+        .stat-box { margin-bottom: 20px; }
+        .stat-label { display: block; color: var(--red); font-weight: bold; margin-bottom: 5px; }
+        .bar-container { width: 100%; background: #222; height: 10px; }
+        .bar-fill { height: 100%; background: var(--red); transition: width 0.3s; box-shadow: 0 0 5px var(--red); }
+        
+        .choice-btn {
+            display: block;
+            width: 100%;
+            background: #111;
+            border: 1px solid var(--dim);
+            color: var(--highlight);
+            padding: 15px;
+            margin-top: 10px;
+            text-align: left;
+            cursor: pointer;
+            transition: 0.2s;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 1rem;
+        }
+        .choice-btn:hover:not(:disabled) {
+            border-color: var(--red);
+            background: #1a0505;
+            padding-left: 25px;
+        }
+        .choice-btn:disabled { opacity: 0.5; cursor: not-allowed; text-decoration: line-through; }
+        .req-tag { color: #d4a017; font-size: 0.8em; margin-right: 10px; }
+        
+        .inv-item { 
+            display: inline-block; 
+            background: #1a1a1a; 
+            padding: 5px 10px; 
+            margin: 2px; 
+            font-size: 0.8rem; 
+            border: 1px solid #333;
+        }
+        
+        /* Markdown Styling */
+        strong { color: var(--highlight); }
+        em { color: var(--red); font-style: normal; }
+        h2 { color: var(--highlight); border-bottom: 1px solid var(--dim); padding-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>PROJECT: APPLOS</h1>
+    
+    <div id="story-panel">
+        <div id="text-output">LOADING STORY FILE...</div>
+        <div id="choices-output"></div>
+    </div>
+
+    <div id="stats-panel">
+        <div class="stat-box">
+            <span class="stat-label">VITALS</span>
+            <div class="bar-container"><div id="hp-bar" class="bar-fill" style="width: 100%"></div></div>
+        </div>
+        <div class="stat-box">
+            <span class="stat-label">SANITY</span>
+            <div class="bar-container"><div id="san-bar" class="bar-fill" style="width: 100%; background: #4a4ae2; box-shadow: 0 0 5px #4a4ae2;"></div></div>
+        </div>
+        <div class="stat-box">
+            <span class="stat-label">INVENTORY</span>
+            <div id="inventory-list"></div>
+        </div>
+        <button onclick="resetGame()" style="background:transparent; border:1px solid #333; color:#555; width:100%; padding:5px; cursor:pointer;">HARD RESET</button>
+    </div>
+</div>
+
+<script>
+    const STATE = {
+        hp: 100,
+        sanity: 100,
+        inventory: [],
+        current_node: "START"
+    };
+
+    let STORY_DATA = {};
+
+    // 1. FETCH AND PARSE THE MARKDOWN FILE
+    async function loadStory() {
+        try {
+            const response = await fetch('story.md');
+            if (!response.ok) throw new Error("Could not find story.md");
+            const text = await response.text();
+            parseMarkdown(text);
+            
+            // Load Save or Start
+            const saved = localStorage.getItem('applos_save');
+            if (saved) {
+                Object.assign(STATE, JSON.parse(saved));
+                renderNode(STATE.current_node);
+            } else {
+                renderNode("START");
+            }
+        } catch (e) {
+            document.getElementById('text-output').innerHTML = `<span style="color:red">ERROR: ${e.message}<br>Make sure you are running this on a Local Server (Live Server extension) because browsers block local file reading for security.</span>`;
+        }
+    }
+
+    // 2. PARSER LOGIC
+    function parseMarkdown(text) {
+        // Split by Node Headers (## NODENAME)
+        const nodes = text.split(/^## /gm);
+        nodes.forEach(node => {
+            if (!node.trim()) return;
+            
+            const lines = node.split('\n');
+            const title = lines[0].trim();
+            const content = [];
+            const choices = [];
+
+            let parsingChoices = false;
+
+            for (let i = 1; i < lines.length; i++) {
+                const line = lines[i].trim();
+                
+                // Parse Choice: - [Text](Target) {Req} <Effect>
+                if (line.startsWith('- [')) {
+                    parsingChoices = true;
+                    const match = line.match(/- \[(.*?)\]\((.*?)\)\s*(\{.*?\})?\s*(<.*?>)?/);
+                    if (match) {
+                        choices.push({
+                            text: match[1],
+                            target: match[2],
+                            req: match[3] ? match[3].replace(/[{}]/g, '') : null,
+                            eff: match[4] ? match[4].replace(/[<>]/g, '') : null
+                        });
+                    }
+                } else if (!parsingChoices && line.length > 0) {
+                    content.push(lines[i]); // Keep raw text for HTML rendering
+                }
+            }
+
+            STORY_DATA[title] = {
+                text: content.join('\n'),
+                choices: choices
+            };
+        });
+    }
+
+    // 3. RENDER LOGIC
+    function renderNode(nodeId) {
+        const node = STORY_DATA[nodeId];
+        if (!node) return alert("MISSING NODE: " + nodeId);
+
+        STATE.current_node = nodeId;
+        saveGame();
+
+        // Format Text (Bold, Italic, Newlines)
+        let htmlText = node.text
+            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') // Bold
+            .replace(/\*(.*?)\*/g, '<em>$1</em>') // Italic
+            .replace(/\n/g, '<br>'); // Newlines
+
+        document.getElementById('text-output').innerHTML = htmlText;
+
+        // Render Choices
+        const choiceContainer = document.getElementById('choices-output');
+        choiceContainer.innerHTML = '';
+
+        node.choices.forEach(c => {
+            const btn = document.createElement('button');
+            btn.className = 'choice-btn';
+            
+            let label = c.text;
+            let disabled = false;
+
+            // Check Requirements
+            if (c.req) {
+                const reqs = c.req.split(',');
+                let missing = false;
+                reqs.forEach(r => {
+                    if (r.startsWith('item:')) {
+                        const item = r.split(':')[1];
+                        if (!STATE.inventory.includes(item)) {
+                            missing = true;
+                            label = `<span class="req-tag">[NEED: ${item}]</span> ` + label;
+                        }
+                    }
+                });
+                if (missing) disabled = true;
+            }
+
+            btn.innerHTML = label;
+            btn.disabled = disabled;
+            btn.onclick = () => makeChoice(c.target, c.eff);
+            choiceContainer.appendChild(btn);
+        });
+
+        updateUI();
+    }
+
+    function makeChoice(target, effects) {
+        if (effects) {
+            const effs = effects.split(',');
+            effs.forEach(e => {
+                const [key, val] = e.split(':');
+                if (key === 'hp') STATE.hp += parseInt(val);
+                if (key === 'san') STATE.sanity += parseInt(val);
+                if (key === 'get') {
+                    if (!STATE.inventory.includes(val)) STATE.inventory.push(val);
+                }
+                if (key === 'lose') {
+                    STATE.inventory = STATE.inventory.filter(i => i !== val);
+                }
+                if (key === 'reset') {
+                    localStorage.removeItem('applos_save');
+                    location.reload();
+                    return;
+                }
+            });
+        }
+        
+        // Clamp stats
+        STATE.hp = Math.min(100, Math.max(0, STATE.hp));
+        STATE.sanity = Math.min(100, Math.max(0, STATE.sanity));
+
+        if (STATE.hp <= 0) renderNode("DEATH");
+        else renderNode(target);
+    }
+
+    function updateUI() {
+        document.getElementById('hp-bar').style.width = STATE.hp + '%';
+        document.getElementById('san-bar').style.width = STATE.sanity + '%';
+        
+        const invList = document.getElementById('inventory-list');
+        invList.innerHTML = '';
+        STATE.inventory.forEach(i => {
+            invList.innerHTML += `<span class="inv-item">${i}</span>`;
+        });
+    }
+
+    function saveGame() {
+        localStorage.setItem('applos_save', JSON.stringify(STATE));
+    }
+
+    function resetGame() {
+        if(confirm("Wipe memory?")) {
+            localStorage.removeItem('applos_save');
+            location.reload();
+        }
+    }
+
+    // Init
+    loadStory();
+</script>
+</body>
+</html>
